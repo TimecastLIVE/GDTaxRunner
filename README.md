@@ -3,8 +3,7 @@
 `GDTaxRunner` is a lightweight Paper companion plugin for **GriefDefender + Vault/CMI + LuckPerms** that reliably runs daily property taxes, pulls payments directly from players' personal balances (including offline players and staff), and freezes/deletes claims that go unpaid.
 
 - **Minecraft / Paper compatibility:** Paper `1.21+` (including `26.2`, `26.4`, and future versions — **zero NMS**, pure Paper/Bukkit, Vault, and GriefDefender public APIs).
-- **Required plugins:** `GriefDefender`, `Vault` (with an economy provider such as `CMI` + `CMIEInjector`).
-- **Optional plugins:** `LuckPerms` (for per-rank tax rates).
+- **Required plugins:** `GriefDefender`, `LuckPerms` (required by GriefDefender and used for per-rank tax rates), and `Vault` (with an economy provider such as `CMI` + `CMIEInjector`).
 
 ---
 
