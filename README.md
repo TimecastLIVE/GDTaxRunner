@@ -135,7 +135,7 @@ Set `griefdefender.tax-rate` on any rank group using the **`gd_claim_default=bas
 ```text
 /lp group citizen meta set griefdefender.tax-rate 0.08 gd_claim_default=basic
 /lp group merchant meta set griefdefender.tax-rate 0.10 gd_claim_default=basic
-/lp group enchanter- meta set griefdefender.tax-rate 0.12 gd_claim_default=basic
+/lp group enchanter meta set griefdefender.tax-rate 0.12 gd_claim_default=basic
 /lp group industrialist meta set griefdefender.tax-rate 0.15 gd_claim_default=basic
 /lp group tycoon meta set griefdefender.tax-rate 0.20 gd_claim_default=basic
 ```
