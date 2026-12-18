@@ -1,0 +1,42 @@
+# GDTaxRunner configuration
+# Edit anytime and run /gdtax reload
+
+# Enable or disable automatic daily tax collection
+enabled: true
+
+# Hour of day (0-23, server local time) to collect taxes (0 = midnight)
+tax-hour: 0
+
+# Read live tax-rate, tax-expiration, and tax-expiration-days-keep directly from GriefDefender/LuckPerms
+# Supports global options.yml, per-rank LuckPerms meta (griefdefender.tax-rate), and per-claim overrides!
+# Set to false to ignore GriefDefender options and use only the fixed values below.
+use-gd-options: true
+
+# Fallback tax rate per claim block per day (used if use-gd-options is false or GD returns no value)
+tax-rate: 0.1
+
+# Currency symbol used in messages and logs
+currency-symbol: "⛃"
+
+# Claim types to tax (subdivisions/plots inside claims are never double-taxed)
+tax-basic-claims: true
+tax-town-claims: true
+
+# Fallback days a claim can be past-due before it is frozen (used if use-gd-options is false or GD returns no value)
+freeze-after-days: 7
+
+# Fallback days a claim stays frozen before it is permanently deleted
+delete-after-frozen-days: 7
+
+# If the server was offline across midnight, max missed days to catch up when back online
+# 1 = catch up today's missed cycle if rebooted at midnight without slamming players after long downtime
+max-catchup-days: 1
+
+# Worlds to exclude from property taxes (case-insensitive)
+exempt-worlds: []
+
+# Player UUIDs exempt from taxes (empty = everyone including admins/off-duty admins is taxed)
+exempt-players: []
+
+# Notify online players in chat when taxes are charged or past due, and warn on login if unpaid
+notify-online-players: true
