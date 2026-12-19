@@ -1,4 +1,4 @@
-# GDTaxRunner Documentation (v1.0.2)
+# GDTaxRunner Documentation (v1.0.3)
 
 `GDTaxRunner` is a lightweight Paper companion plugin for **GriefDefender + Vault/CMI + LuckPerms** that reliably runs daily property taxes, pulls payments directly from players' personal balances (including offline players and staff), and freezes/deletes claims that go unpaid.
 
@@ -38,8 +38,8 @@ All admin commands require **`gdtaxrunner.admin`** (default: OP / console).
 | Command | Description |
 | --- | --- |
 | `/gdtax status` | Shows enabled state, hooked economy, rate source, last run date, next scheduled run, and counts of taxable/past-due/frozen claims. |
-| `/gdtax dryrun` | Simulates a tax cycle for **all** claim owners without touching any money or claims. |
-| `/gdtax dryrun <player>` | Simulates a tax cycle for a **single player** (supports tab-completion and player name or UUID) and prints a **claim-by-claim breakdown** with claim ID, world, `(x, z)` coordinates, block count, rate, tax amount, and status (`[OK]`, `[PAST DUE]`, `[FROZEN]`, `[WOULD FREEZE]`, `[WOULD DELETE]`). |
+| `/gdtax dryrun` | Simulates a tax cycle for **all** claim owners without touching any money or claims, including each player's **balance runway** (days/months/years left before running out of money at their current daily tax rate). |
+| `/gdtax dryrun <player>` | Simulates a tax cycle for a **single player** (supports tab-completion and player name or UUID) with their **balance runway** and a **claim-by-claim breakdown** (claim ID, world, `(x, z)` coordinates, block count, rate, tax amount, and status). |
 | `/gdtax run` | Immediately executes a real tax cycle (withdraws money, updates debt, freezes/deletes expired claims). |
 | `/gdtax reload` | Reloads `plugins/GDTaxRunner/config.yml` and `data.yml` without restarting the server. |
 

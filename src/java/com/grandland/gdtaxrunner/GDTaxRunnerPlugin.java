@@ -340,9 +340,11 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             summary.ratesSeen.add(taxRate);
 
             double todayTax = round2(blocks * taxRate);
+            summary.dailyTax = round2(summary.dailyTax + todayTax);
             ClaimData claimData = claim.getData();
             EconomyData econData = claim.getEconomyData();
             double existingDebt = econData != null ? Math.max(0.0, round2(econData.getTaxBalance())) : 0.0;
+            summary.existingDebt = round2(summary.existingDebt + existingDebt);
 
             // If player manually paid off their debt via /gd claim tax pay, unfreeze cleanly
             if (!dryRun && existingDebt <= 0.0 && claimData.isExpired() && econData != null && econData.getTaxPastDueDate() == null) {
@@ -509,14 +511,19 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                     : round2(economy.getBalance(Bukkit.getOfflinePlayer(ownerUuid)));
 
             String rateStr = formatRates(s.ratesSeen);
+            String runwayStr = formatRunway(
+                    dryRun ? startBal : endBal,
+                    s.dailyTax,
+                    dryRun ? s.existingDebt : s.totalUnpaid);
             String line = String.format(Locale.US,
-                    "%s: %d claim(s), %d blocks @ %s | %s %s%s | unpaid %s%s | bal %s%s -> %s%s",
+                    "%s: %d claim(s), %d blocks @ %s | %s %s%s | unpaid %s%s | bal %s%s -> %s%s | %s",
                     s.name, s.claimCount, s.totalBlocks, rateStr,
                     dryRun ? "would pay" : "paid",
                     sym, fmt(s.totalPaid),
                     sym, fmt(s.totalUnpaid),
                     sym, fmt(startBal),
-                    sym, fmt(endBal));
+                    sym, fmt(endBal),
+                    runwayStr);
             send(sender, ChatColor.YELLOW + " - " + line);
             for (String detail : s.claimDetails) {
                 send(sender, detail);
@@ -740,11 +747,38 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         return sb.toString();
     }
 
+    private static String formatRunway(double startBal, double dailyTax, double existingDebt) {
+        if (dailyTax <= 0.0) {
+            return existingDebt <= 0.0
+                    ? ChatColor.GREEN + "∞ left (tax-free)"
+                    : ChatColor.RED + "debt only";
+        }
+        double netAfterDebt = round2(startBal - existingDebt);
+        if (netAfterDebt < dailyTax) {
+            return ChatColor.RED + "0d left (insufficient)";
+        }
+        long days = (long) Math.floor(netAfterDebt / dailyTax);
+        String human;
+        if (days >= 365) {
+            double years = days / 365.0;
+            human = String.format(Locale.US, "%dd (~%.1fy) left", days, years);
+        } else if (days >= 60) {
+            double months = days / 30.0;
+            human = String.format(Locale.US, "%dd (~%.1fmo) left", days, months);
+        } else {
+            human = days + "d left";
+        }
+        ChatColor color = days < 7 ? ChatColor.RED : (days < 14 ? ChatColor.GOLD : ChatColor.GREEN);
+        return color + human;
+    }
+
     private static final class OwnerSummary {
         final String name;
         int claimCount = 0;
         int totalBlocks = 0;
         double startingBalance = -1.0;
+        double dailyTax = 0.0;
+        double existingDebt = 0.0;
         double totalPaid = 0.0;
         double totalUnpaid = 0.0;
         final Set<Double> ratesSeen = new HashSet<>();

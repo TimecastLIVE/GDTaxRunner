@@ -1,5 +1,5 @@
 name: GDTaxRunner
-version: 1.0.2
+version: 1.0.3
 main: com.grandland.gdtaxrunner.GDTaxRunnerPlugin
 api-version: '1.21'
 description: Reliable daily property tax scheduler and enforcement for GriefDefender + Vault/CMI
