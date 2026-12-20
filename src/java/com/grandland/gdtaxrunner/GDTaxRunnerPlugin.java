@@ -1134,12 +1134,12 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                 break;
             case "tax":
                 list.sort(Comparator.comparingDouble((LeaderboardEntry e) -> e.dailyTax).reversed()
-                        .thenComparingInt((LeaderboardEntry e) -> e.blocks).reversed()
+                        .thenComparing(Comparator.comparingInt((LeaderboardEntry e) -> e.blocks).reversed())
                         .thenComparing(e -> e.name, String.CASE_INSENSITIVE_ORDER));
                 break;
             default:
                 list.sort(Comparator.comparingInt((LeaderboardEntry e) -> e.blocks).reversed()
-                        .thenComparingDouble((LeaderboardEntry e) -> e.totalPaid).reversed()
+                        .thenComparing(Comparator.comparingDouble((LeaderboardEntry e) -> e.totalPaid).reversed())
                         .thenComparing(e -> e.name, String.CASE_INSENSITIVE_ORDER));
                 break;
         }
