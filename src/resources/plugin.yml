@@ -1,8 +1,8 @@
 name: GDTaxRunner
-version: 1.0.3
+version: 1.1.0
 main: com.grandland.gdtaxrunner.GDTaxRunnerPlugin
 api-version: '1.21'
-description: Reliable daily property tax scheduler and enforcement for GriefDefender + Vault/CMI
+description: Reliable daily property tax scheduler, cumulative tax stats, /landtop leaderboard, and on-claim Jobs bonus for GriefDefender + Vault/CMI
 author: GrandLand
 depend:
   - GriefDefender
@@ -10,12 +10,21 @@ depend:
 softdepend:
   - CMI
   - LuckPerms
+  - PlaceholderAPI
+  - Jobs
 commands:
   gdtax:
     description: Manage and test GriefDefender property taxes
-    usage: /gdtax <dryrun [player]|run|status|reload>
+    usage: /gdtax <dryrun [player]|run|status|stats <player>|setpaid <player> <amount>|reload>
     permission: gdtaxrunner.admin
+  landtop:
+    description: View the top landowners, taxpayers, and daily property tax leaderboard
+    usage: /landtop [blocks|paid|tax] [page]
+    permission: gdtaxrunner.landtop
 permissions:
   gdtaxrunner.admin:
     description: Allows managing GDTaxRunner commands
     default: op
+  gdtaxrunner.landtop:
+    description: Allows viewing the /landtop landowners leaderboard
+    default: true

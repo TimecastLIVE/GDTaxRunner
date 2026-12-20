@@ -18,21 +18,27 @@ import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerCommandSendEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.io.IOException;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -53,9 +59,16 @@ import java.util.UUID;
 
 public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
 
+    private static final DecimalFormat COMMA_MONEY_FMT = new DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.US));
+    private static final DecimalFormat COMMA_INT_FMT = new DecimalFormat("#,##0", DecimalFormatSymbols.getInstance(Locale.US));
+    private static final int LEADERBOARD_PAGE_SIZE = 10;
+
     private Economy economy;
     private File dataFile;
     private YamlConfiguration dataConfig;
+    private GDTaxPlaceholderExpansion papiExpansion;
+
+    private final Map<String, CachedLeaderboard> leaderboardCache = new HashMap<>();
 
     @Override
     public void onEnable() {
@@ -65,6 +78,10 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         if (getCommand("gdtax") != null) {
             getCommand("gdtax").setExecutor(this);
             getCommand("gdtax").setTabCompleter(this);
+        }
+        if (getCommand("landtop") != null) {
+            getCommand("landtop").setExecutor(this);
+            getCommand("landtop").setTabCompleter(this);
         }
         Bukkit.getPluginManager().registerEvents(this, this);
 
@@ -88,12 +105,254 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             }
         }, 20L);
 
+        // Optional PlaceholderAPI hook
+        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            try {
+                papiExpansion = new GDTaxPlaceholderExpansion(this);
+                if (papiExpansion.register()) {
+                    getLogger().info("Registered PlaceholderAPI expansion (%gdtax_*%).");
+                }
+            } catch (Throwable t) {
+                getLogger().warning("Failed to register PlaceholderAPI expansion: " + t.getMessage());
+            }
+        }
+
+        // Optional Jobs on-claim bonus hook
+        if (Bukkit.getPluginManager().isPluginEnabled("Jobs")) {
+            try {
+                Bukkit.getPluginManager().registerEvents(new GDTaxJobsBonusListener(this), this);
+                getLogger().info("Hooked Jobs for on-claim work bonus (enabled=" + isJobsBonusEnabled()
+                        + ", money=+" + getJobsMoneyBonusPercent() + "%, exp=+" + getJobsExpBonusPercent()
+                        + "%, requirePaidUp=" + isJobsBonusRequirePaidUp() + ").");
+            } catch (Throwable t) {
+                getLogger().warning("Failed to hook Jobs for on-claim bonus: " + t.getMessage());
+            }
+        }
+
         // Check schedule every 60 seconds on the main server thread (safe for GriefDefender & CMI)
         Bukkit.getScheduler().runTaskTimer(this, this::checkSchedule, 20L * 45, 20L * 60);
 
-        getLogger().info("GDTaxRunner enabled (tax-hour=" + getConfig().getInt("tax-hour", 0)
+        getLogger().info("GDTaxRunner v" + getDescription().getVersion() + " enabled (tax-hour="
+                + getConfig().getInt("tax-hour", 0)
                 + ", use-gd-options=" + getConfig().getBoolean("use-gd-options", true)
                 + ", fallback-tax-rate=" + getConfig().getDouble("tax-rate", 0.1) + ").");
+    }
+
+    @Override
+    public void onDisable() {
+        if (papiExpansion != null) {
+            try {
+                papiExpansion.unregister();
+            } catch (Throwable ignored) {
+            }
+            papiExpansion = null;
+        }
+    }
+
+    // ---- Config accessors ----
+
+    public String getCurrencySymbol() {
+        return getConfig().getString("currency-symbol", "⛃");
+    }
+
+    public boolean isJobsBonusEnabled() {
+        return getConfig().getBoolean("on-claim-jobs-bonus.enabled", true);
+    }
+
+    public double getJobsMoneyBonusPercent() {
+        return Math.max(0.0, getConfig().getDouble("on-claim-jobs-bonus.money-bonus-percent", 10.0));
+    }
+
+    public double getJobsExpBonusPercent() {
+        return Math.max(0.0, getConfig().getDouble("on-claim-jobs-bonus.exp-bonus-percent", 10.0));
+    }
+
+    public boolean isJobsBonusRequirePaidUp() {
+        return getConfig().getBoolean("on-claim-jobs-bonus.require-paid-up", true);
+    }
+
+    private long getLeaderboardCacheMs() {
+        return Math.max(5, getConfig().getInt("leaderboard-cache-seconds", 60)) * 1000L;
+    }
+
+    // ---- Cumulative tax & claim queries ----
+
+    public double getCumulativeTaxPaid(UUID playerUuid) {
+        if (playerUuid == null || dataConfig == null) {
+            return 0.0;
+        }
+        return round2(Math.max(0.0, dataConfig.getDouble("stats." + playerUuid + ".total-paid", 0.0)));
+    }
+
+    private void recordTaxPayment(UUID ownerUuid, String ownerName, double amount) {
+        if (ownerUuid == null || amount <= 0.0) {
+            return;
+        }
+        String base = "stats." + ownerUuid;
+        double current = dataConfig.getDouble(base + ".total-paid", 0.0);
+        dataConfig.set(base + ".total-paid", round2(current + amount));
+        if (ownerName != null && !ownerName.isBlank()) {
+            dataConfig.set(base + ".last-name", ownerName);
+        }
+        invalidateLeaderboardCache();
+    }
+
+    private void setCumulativeTaxPaid(UUID ownerUuid, String ownerName, double amount) {
+        if (ownerUuid == null) {
+            return;
+        }
+        String base = "stats." + ownerUuid;
+        dataConfig.set(base + ".total-paid", round2(Math.max(0.0, amount)));
+        if (ownerName != null && !ownerName.isBlank()) {
+            dataConfig.set(base + ".last-name", ownerName);
+        }
+        saveDataFile();
+        invalidateLeaderboardCache();
+    }
+
+    /**
+     * Reconciles tracked claim debt against live GriefDefender tax balances so players who manually
+     * pay off debt via /gd claim tax pay receive cumulative tax credit.
+     */
+    private boolean reconcileManualDebtPayments(List<Claim> claims) {
+        boolean dirty = false;
+        for (Claim claim : claims) {
+            UUID claimId = claim.getUniqueId();
+            UUID ownerUuid = claim.getOwnerUniqueId();
+            if (claimId == null || ownerUuid == null) {
+                continue;
+            }
+            String debtKey = "claim-debt." + claimId;
+            double prevDebt = round2(Math.max(0.0, dataConfig.getDouble(debtKey, 0.0)));
+            EconomyData econData = claim.getEconomyData();
+            double currentDebt = econData != null ? round2(Math.max(0.0, econData.getTaxBalance())) : 0.0;
+
+            if (prevDebt > 0.0 && currentDebt < prevDebt) {
+                double manualPaid = round2(prevDebt - currentDebt);
+                if (manualPaid > 0.0) {
+                    OfflinePlayer op = Bukkit.getOfflinePlayer(ownerUuid);
+                    String name = resolveOwnerName(claim, op, ownerUuid);
+                    recordTaxPayment(ownerUuid, name, manualPaid);
+                    getLogger().info("Credited manual property tax payment of " + getCurrencySymbol()
+                            + fmt(manualPaid) + " for " + name + " (claim " + shortId(claimId) + ").");
+                    dirty = true;
+                }
+                dataConfig.set(debtKey, currentDebt > 0.0 ? currentDebt : null);
+                dirty = true;
+            } else if (currentDebt > 0.0 && Math.abs(currentDebt - prevDebt) > 0.009) {
+                dataConfig.set(debtKey, currentDebt);
+                dirty = true;
+            } else if (currentDebt <= 0.0 && dataConfig.contains(debtKey)) {
+                dataConfig.set(debtKey, null);
+                dirty = true;
+            }
+        }
+        return dirty;
+    }
+
+    public int getPlayerActiveClaimBlocks(UUID playerUuid) {
+        if (playerUuid == null) return 0;
+        int total = 0;
+        for (Claim c : getTaxableClaims()) {
+            if (playerUuid.equals(c.getOwnerUniqueId()) && !c.getData().isExpired()) {
+                int blocks = c.getClaimBlocks();
+                total += (blocks > 0 ? blocks : c.getArea());
+            }
+        }
+        return total;
+    }
+
+    public int getPlayerActiveClaimCount(UUID playerUuid) {
+        if (playerUuid == null) return 0;
+        int count = 0;
+        for (Claim c : getTaxableClaims()) {
+            if (playerUuid.equals(c.getOwnerUniqueId()) && !c.getData().isExpired()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public double getPlayerDailyTax(UUID playerUuid) {
+        if (playerUuid == null) return 0.0;
+        Core core = GriefDefender.getCore();
+        if (core == null) return 0.0;
+        double fallback = getConfig().getDouble("tax-rate", 0.1);
+        double total = 0.0;
+        for (Claim c : getTaxableClaims()) {
+            if (playerUuid.equals(c.getOwnerUniqueId())) {
+                int blocks = c.getClaimBlocks();
+                if (blocks <= 0) blocks = c.getArea();
+                double rate = resolveTaxRate(core, c, playerUuid, fallback);
+                total = round2(total + round2(blocks * rate));
+            }
+        }
+        return total;
+    }
+
+    /**
+     * Checks whether the player is currently standing inside a non-admin, non-wilderness claim
+     * that they own, which is not frozen/expired and (when requirePaidUp is true) has no unpaid tax debt.
+     */
+    public boolean isPlayerInOwnEligibleClaim(Player player, boolean requirePaidUp) {
+        if (player == null || !player.isOnline()) {
+            return false;
+        }
+        Core core = GriefDefender.getCore();
+        if (core == null) {
+            return false;
+        }
+        Location loc = player.getLocation();
+        World world = loc.getWorld();
+        if (world == null) {
+            return false;
+        }
+        for (String exempt : getConfig().getStringList("exempt-worlds")) {
+            if (world.getName().equalsIgnoreCase(exempt)) {
+                return false;
+            }
+        }
+
+        Claim claim = core.getClaimAt(world.getUID(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
+        if (claim == null || claim.isWilderness() || claim.isAdminClaim()) {
+            return false;
+        }
+
+        // Walk up to top-level claim for subdivisions
+        Claim root = claim;
+        while (root.getParent() != null && !root.getParent().isWilderness()) {
+            root = root.getParent();
+        }
+        if (root.isAdminClaim()) {
+            return false;
+        }
+
+        UUID ownerUuid = root.getOwnerUniqueId();
+        if (ownerUuid == null || !ownerUuid.equals(player.getUniqueId())) {
+            return false;
+        }
+
+        if (claim.getData().isExpired() || root.getData().isExpired()) {
+            return false;
+        }
+
+        if (requirePaidUp) {
+            EconomyData claimEcon = claim.getEconomyData();
+            if (claimEcon != null && claimEcon.getTaxBalance() > 0.0) {
+                return false;
+            }
+            if (root != claim) {
+                EconomyData rootEcon = root.getEconomyData();
+                if (rootEcon != null && rootEcon.getTaxBalance() > 0.0) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void invalidateLeaderboardCache() {
+        leaderboardCache.clear();
     }
 
     private boolean setupEconomy() {
@@ -214,11 +473,11 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
     }
 
     private String resolveOwnerName(Claim claim, OfflinePlayer offlinePlayer, UUID ownerUuid) {
-        String ownerName = claim.getOwnerName();
+        String ownerName = claim != null ? claim.getOwnerName() : null;
         if (ownerName == null || ownerName.isEmpty() || ownerName.equalsIgnoreCase("unknown")) {
-            ownerName = offlinePlayer.getName() != null
+            ownerName = (offlinePlayer != null && offlinePlayer.getName() != null)
                     ? offlinePlayer.getName()
-                    : ownerUuid.toString().substring(0, 8);
+                    : dataConfig.getString("stats." + ownerUuid + ".last-name", ownerUuid.toString().substring(0, 8));
         }
         return ownerName;
     }
@@ -277,13 +536,17 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
         boolean useGdOptions = getConfig().getBoolean("use-gd-options", true);
         double fallbackTaxRate = getConfig().getDouble("tax-rate", 0.1);
-        String sym = getConfig().getString("currency-symbol", "⛃");
+        String sym = getCurrencySymbol();
         int fallbackFreezeDays = getConfig().getInt("freeze-after-days", 7);
         int fallbackDeleteDays = getConfig().getInt("delete-after-frozen-days", 7);
         boolean notifyOnline = getConfig().getBoolean("notify-online-players", true);
         Instant now = Instant.now();
 
         List<Claim> allClaims = getTaxableClaims();
+        if (!dryRun) {
+            reconcileManualDebtPayments(allClaims);
+        }
+
         List<Claim> claims;
         boolean singlePlayerMode = targetPlayerFilter != null && !targetPlayerFilter.trim().isEmpty();
         if (singlePlayerMode) {
@@ -405,7 +668,9 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                             claimData.setExpired(false);
                             dataConfig.set("frozen-since." + claim.getUniqueId(), null);
                         }
+                        dataConfig.set("claim-debt." + claim.getUniqueId(), null);
                         claimData.save();
+                        recordTaxPayment(ownerUuid, resolvedName, totalDue);
                         summary.totalPaid = round2(summary.totalPaid + totalDue);
                         paidClaims++;
                         totalCollected = round2(totalCollected + totalDue);
@@ -457,6 +722,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                                 .amount(todayTax)
                                 .build());
                     }
+                    dataConfig.set("claim-debt." + claim.getUniqueId(), totalDue);
 
                     if (alreadyFrozen) {
                         long daysFrozen = getDaysFrozen(claim.getUniqueId(), pastDueDate, freezeDays, now);
@@ -465,6 +731,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                             if (delRes.successful()) {
                                 deletedClaims++;
                                 dataConfig.set("frozen-since." + claim.getUniqueId(), null);
+                                dataConfig.set("claim-debt." + claim.getUniqueId(), null);
                                 getLogger().info("Deleted claim " + claim.getUniqueId() + " owned by " + resolvedName
                                         + " after " + daysFrozen + " frozen days (unpaid tax: " + sym + fmt(totalDue) + ").");
                                 summary.notes.add("DELETED claim " + shortId(claim.getUniqueId()));
@@ -497,6 +764,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
         if (!dryRun) {
             saveDataFile();
+            invalidateLeaderboardCache();
         }
 
         // Report per-owner breakdown
@@ -567,9 +835,6 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
-        if (!getConfig().getBoolean("notify-online-players", true)) {
-            return;
-        }
         Player player = event.getPlayer();
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!player.isOnline()) {
@@ -579,14 +844,24 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             if (core == null) {
                 return;
             }
-            String sym = getConfig().getString("currency-symbol", "⛃");
+            List<Claim> playerClaims = new ArrayList<>();
+            for (Claim claim : core.getAllPlayerClaims(player.getUniqueId())) {
+                if (claim != null && !claim.isWilderness() && !claim.isAdminClaim()) {
+                    playerClaims.add(claim);
+                }
+            }
+            if (!playerClaims.isEmpty() && reconcileManualDebtPayments(playerClaims)) {
+                saveDataFile();
+            }
+
+            if (!getConfig().getBoolean("notify-online-players", true)) {
+                return;
+            }
+            String sym = getCurrencySymbol();
             double owed = 0.0;
             int frozenCount = 0;
             int pastDueCount = 0;
-            for (Claim claim : core.getAllPlayerClaims(player.getUniqueId())) {
-                if (claim == null || claim.isWilderness() || claim.isAdminClaim()) {
-                    continue;
-                }
+            for (Claim claim : playerClaims) {
                 EconomyData ed = claim.getEconomyData();
                 double tb = ed != null ? ed.getTaxBalance() : 0.0;
                 if (tb > 0.0) {
@@ -605,14 +880,23 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         }, 60L);
     }
 
+    @EventHandler
+    public void onCommandSend(PlayerCommandSendEvent event) {
+        event.getCommands().removeIf(cmd -> cmd.toLowerCase(Locale.ROOT).startsWith("gdtaxrunner:"));
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("landtop")) {
+            return handleLandTop(sender, args);
+        }
+
         if (!sender.hasPermission("gdtaxrunner.admin")) {
             sender.sendMessage(ChatColor.RED + "You don't have permission to use this command.");
             return true;
         }
         if (args.length == 0) {
-            send(sender, ChatColor.GOLD + "Usage: /gdtax <dryrun [player]|run|status|reload>");
+            send(sender, ChatColor.GOLD + "Usage: /gdtax <dryrun [player]|run|status|stats <player>|setpaid <player> <amount>|reload>");
             return true;
         }
 
@@ -627,15 +911,354 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             case "reload":
                 reloadConfig();
                 loadDataFile();
+                invalidateLeaderboardCache();
                 send(sender, ChatColor.GREEN + "[GDTaxRunner] Configuration reloaded.");
                 return true;
             case "status":
                 showStatus(sender);
                 return true;
+            case "stats":
+                if (args.length < 2) {
+                    send(sender, ChatColor.GOLD + "Usage: /gdtax stats <player>");
+                    return true;
+                }
+                showPlayerStats(sender, args[1]);
+                return true;
+            case "setpaid":
+                if (args.length < 3) {
+                    send(sender, ChatColor.GOLD + "Usage: /gdtax setpaid <player> <amount>");
+                    return true;
+                }
+                handleSetPaid(sender, args[1], args[2]);
+                return true;
             default:
-                send(sender, ChatColor.GOLD + "Usage: /gdtax <dryrun [player]|run|status|reload>");
+                send(sender, ChatColor.GOLD + "Usage: /gdtax <dryrun [player]|run|status|stats <player>|setpaid <player> <amount>|reload>");
                 return true;
         }
+    }
+
+    // ---- /landtop ----
+
+    private boolean handleLandTop(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("gdtaxrunner.landtop")
+                && !sender.hasPermission("gdtaxrunner.admin")
+                && !sender.isOp()) {
+            sender.sendMessage(ChatColor.RED + "You don't have permission to use /landtop.");
+            return true;
+        }
+
+        String metric = "blocks";
+        int page = 1;
+
+        if (args.length >= 1) {
+            String first = args[0].toLowerCase(Locale.ROOT);
+            if (first.equals("blocks") || first.equals("paid") || first.equals("tax")) {
+                metric = first;
+                if (args.length >= 2) {
+                    page = parsePositiveInt(args[1], 1);
+                }
+            } else {
+                int parsed = parsePositiveInt(first, -1);
+                if (parsed > 0) {
+                    page = parsed;
+                } else {
+                    sender.sendMessage(ChatColor.GOLD + "Usage: /landtop [blocks|paid|tax] [page]");
+                    return true;
+                }
+            }
+        }
+
+        List<LeaderboardEntry> entries = getLeaderboard(metric);
+        String sym = getCurrencySymbol();
+
+        String title;
+        switch (metric) {
+            case "paid":
+                title = "Top Taxpayers (Lifetime Paid)";
+                break;
+            case "tax":
+                title = "Top Daily Property Tax";
+                break;
+            default:
+                title = "Top Landowners (Claim Blocks)";
+                break;
+        }
+
+        if (entries.isEmpty()) {
+            sender.sendMessage(ChatColor.GOLD + "=== " + title + " ===");
+            sender.sendMessage(ChatColor.GRAY + "No landowner data recorded yet.");
+            return true;
+        }
+
+        int totalPages = Math.max(1, (int) Math.ceil(entries.size() / (double) LEADERBOARD_PAGE_SIZE));
+        if (page > totalPages) {
+            page = totalPages;
+        }
+        int start = (page - 1) * LEADERBOARD_PAGE_SIZE;
+        int end = Math.min(entries.size(), start + LEADERBOARD_PAGE_SIZE);
+
+        sender.sendMessage(ChatColor.GOLD + "=== " + title + " (Page " + page + "/" + totalPages + ") ===");
+        for (int i = start; i < end; i++) {
+            LeaderboardEntry e = entries.get(i);
+            sender.sendMessage(formatLeaderboardRow(i + 1, e, metric, sym));
+        }
+
+        if (sender instanceof Player player) {
+            UUID selfId = player.getUniqueId();
+            int selfRank = -1;
+            LeaderboardEntry selfEntry = null;
+            for (int i = 0; i < entries.size(); i++) {
+                if (entries.get(i).uuid.equals(selfId)) {
+                    selfRank = i + 1;
+                    selfEntry = entries.get(i);
+                    break;
+                }
+            }
+            if (selfEntry != null) {
+                sender.sendMessage(ChatColor.DARK_GRAY + "--------------------------------");
+                sender.sendMessage(ChatColor.AQUA + "Your standing: "
+                        + ChatColor.WHITE + "#" + selfRank + ChatColor.GRAY + " — "
+                        + formatLeaderboardValue(selfEntry, metric, sym));
+            }
+        }
+
+        if (totalPages > 1) {
+            sender.sendMessage(ChatColor.GRAY + "Use " + ChatColor.YELLOW + "/landtop " + metric + " <page>"
+                    + ChatColor.GRAY + " or switch views: " + ChatColor.YELLOW + "blocks"
+                    + ChatColor.GRAY + " | " + ChatColor.YELLOW + "paid"
+                    + ChatColor.GRAY + " | " + ChatColor.YELLOW + "tax");
+        } else {
+            sender.sendMessage(ChatColor.GRAY + "Views: " + ChatColor.YELLOW + "/landtop blocks"
+                    + ChatColor.GRAY + " | " + ChatColor.YELLOW + "/landtop paid"
+                    + ChatColor.GRAY + " | " + ChatColor.YELLOW + "/landtop tax");
+        }
+        return true;
+    }
+
+    private String formatLeaderboardRow(int rank, LeaderboardEntry e, String metric, String sym) {
+        ChatColor rankColor = (rank == 1) ? ChatColor.GOLD : (rank == 2 ? ChatColor.YELLOW : (rank == 3 ? ChatColor.AQUA : ChatColor.GRAY));
+        return rankColor + " #" + rank + " " + ChatColor.WHITE + e.name
+                + ChatColor.GRAY + " — " + formatLeaderboardValue(e, metric, sym);
+    }
+
+    private String formatLeaderboardValue(LeaderboardEntry e, String metric, String sym) {
+        switch (metric) {
+            case "paid":
+                return ChatColor.GREEN + sym + COMMA_MONEY_FMT.format(e.totalPaid) + ChatColor.GRAY + " paid";
+            case "tax":
+                return ChatColor.YELLOW + sym + COMMA_MONEY_FMT.format(e.dailyTax) + ChatColor.GRAY + "/day ("
+                        + COMMA_INT_FMT.format(e.blocks) + " blk)";
+            default:
+                return ChatColor.YELLOW + COMMA_INT_FMT.format(e.blocks) + " blocks"
+                        + ChatColor.GRAY + " (" + e.claimCount + (e.claimCount == 1 ? " claim)" : " claims)");
+        }
+    }
+
+    private List<LeaderboardEntry> getLeaderboard(String metric) {
+        long now = System.currentTimeMillis();
+        CachedLeaderboard cached = leaderboardCache.get(metric);
+        if (cached != null && now < cached.expiresAtMs) {
+            return cached.entries;
+        }
+
+        List<Claim> allClaims = getTaxableClaims();
+        if (reconcileManualDebtPayments(allClaims)) {
+            saveDataFile();
+        }
+
+        Core core = GriefDefender.getCore();
+        double fallbackTaxRate = getConfig().getDouble("tax-rate", 0.1);
+        Map<UUID, LeaderboardEntry> byOwner = new HashMap<>();
+
+        for (Claim c : allClaims) {
+            UUID u = c.getOwnerUniqueId();
+            if (u == null) continue;
+            OfflinePlayer op = Bukkit.getOfflinePlayer(u);
+            String name = resolveOwnerName(c, op, u);
+            LeaderboardEntry entry = byOwner.computeIfAbsent(u, id -> new LeaderboardEntry(id, name));
+            if (!c.getData().isExpired()) {
+                int blocks = c.getClaimBlocks();
+                if (blocks <= 0) blocks = c.getArea();
+                entry.blocks += blocks;
+                entry.claimCount++;
+                if (core != null) {
+                    double rate = resolveTaxRate(core, c, u, fallbackTaxRate);
+                    entry.dailyTax = round2(entry.dailyTax + round2(blocks * rate));
+                }
+            }
+        }
+
+        ConfigurationSection statsSec = dataConfig.getConfigurationSection("stats");
+        if (statsSec != null) {
+            for (String uuidStr : statsSec.getKeys(false)) {
+                try {
+                    UUID u = UUID.fromString(uuidStr);
+                    double paid = round2(Math.max(0.0, statsSec.getDouble(uuidStr + ".total-paid", 0.0)));
+                    String savedName = statsSec.getString(uuidStr + ".last-name");
+                    LeaderboardEntry entry = byOwner.computeIfAbsent(u, id -> {
+                        OfflinePlayer op = Bukkit.getOfflinePlayer(id);
+                        String resolved = (op.getName() != null && !op.getName().isBlank())
+                                ? op.getName()
+                                : (savedName != null && !savedName.isBlank() ? savedName : id.toString().substring(0, 8));
+                        return new LeaderboardEntry(id, resolved);
+                    });
+                    entry.totalPaid = paid;
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+
+        List<LeaderboardEntry> list = new ArrayList<>();
+        for (LeaderboardEntry e : byOwner.values()) {
+            boolean include;
+            switch (metric) {
+                case "paid":
+                    include = e.totalPaid > 0.0;
+                    break;
+                case "tax":
+                    include = e.dailyTax > 0.0;
+                    break;
+                default:
+                    include = e.blocks > 0;
+                    break;
+            }
+            if (include) {
+                list.add(e);
+            }
+        }
+
+        switch (metric) {
+            case "paid":
+                list.sort(Comparator.comparingDouble((LeaderboardEntry e) -> e.totalPaid).reversed()
+                        .thenComparing(e -> e.name, String.CASE_INSENSITIVE_ORDER));
+                break;
+            case "tax":
+                list.sort(Comparator.comparingDouble((LeaderboardEntry e) -> e.dailyTax).reversed()
+                        .thenComparingInt((LeaderboardEntry e) -> e.blocks).reversed()
+                        .thenComparing(e -> e.name, String.CASE_INSENSITIVE_ORDER));
+                break;
+            default:
+                list.sort(Comparator.comparingInt((LeaderboardEntry e) -> e.blocks).reversed()
+                        .thenComparingDouble((LeaderboardEntry e) -> e.totalPaid).reversed()
+                        .thenComparing(e -> e.name, String.CASE_INSENSITIVE_ORDER));
+                break;
+        }
+
+        leaderboardCache.put(metric, new CachedLeaderboard(list, now + getLeaderboardCacheMs()));
+        return list;
+    }
+
+    // ---- /gdtax stats & setpaid ----
+
+    private UUID resolvePlayerUuid(String input) {
+        try {
+            return UUID.fromString(input);
+        } catch (IllegalArgumentException ignored) {
+        }
+        Player online = Bukkit.getPlayerExact(input);
+        if (online != null) {
+            return online.getUniqueId();
+        }
+        for (Claim c : getTaxableClaims()) {
+            UUID u = c.getOwnerUniqueId();
+            String name = resolveOwnerName(c, Bukkit.getOfflinePlayer(u), u);
+            if (name.equalsIgnoreCase(input)) {
+                return u;
+            }
+        }
+        ConfigurationSection statsSec = dataConfig.getConfigurationSection("stats");
+        if (statsSec != null) {
+            for (String uuidStr : statsSec.getKeys(false)) {
+                String saved = statsSec.getString(uuidStr + ".last-name", "");
+                if (saved.equalsIgnoreCase(input)) {
+                    try {
+                        return UUID.fromString(uuidStr);
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                }
+            }
+        }
+        OfflinePlayer op = Bukkit.getOfflinePlayer(input);
+        if (op.hasPlayedBefore() || op.isOnline()) {
+            return op.getUniqueId();
+        }
+        return null;
+    }
+
+    private void showPlayerStats(CommandSender sender, String target) {
+        UUID uuid = resolvePlayerUuid(target);
+        if (uuid == null) {
+            send(sender, ChatColor.RED + "[GDTaxRunner] Player '" + target + "' not found.");
+            return;
+        }
+        OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);
+        String name = op.getName() != null ? op.getName() : dataConfig.getString("stats." + uuid + ".last-name", target);
+        String sym = getCurrencySymbol();
+
+        List<Claim> allClaims = getTaxableClaims();
+        if (reconcileManualDebtPayments(allClaims)) {
+            saveDataFile();
+        }
+
+        double totalPaid = getCumulativeTaxPaid(uuid);
+        int activeClaims = 0;
+        int activeBlocks = 0;
+        double dailyTax = 0.0;
+        double unpaidDebt = 0.0;
+        int frozenClaims = 0;
+
+        Core core = GriefDefender.getCore();
+        double fallback = getConfig().getDouble("tax-rate", 0.1);
+        for (Claim c : allClaims) {
+            if (!uuid.equals(c.getOwnerUniqueId())) continue;
+            if (c.getData().isExpired()) {
+                frozenClaims++;
+            } else {
+                activeClaims++;
+                int blocks = c.getClaimBlocks();
+                if (blocks <= 0) blocks = c.getArea();
+                activeBlocks += blocks;
+                if (core != null) {
+                    dailyTax = round2(dailyTax + round2(blocks * resolveTaxRate(core, c, uuid, fallback)));
+                }
+            }
+            EconomyData ed = c.getEconomyData();
+            if (ed != null && ed.getTaxBalance() > 0.0) {
+                unpaidDebt = round2(unpaidDebt + ed.getTaxBalance());
+            }
+        }
+
+        send(sender, ChatColor.GOLD + "=== Property Tax Stats: " + name + " ===");
+        send(sender, ChatColor.YELLOW + "Cumulative Taxes Paid: " + ChatColor.GREEN + sym + COMMA_MONEY_FMT.format(totalPaid));
+        send(sender, ChatColor.YELLOW + "Active Claims: " + ChatColor.WHITE + activeClaims
+                + ChatColor.GRAY + " (" + COMMA_INT_FMT.format(activeBlocks) + " blocks)"
+                + (frozenClaims > 0 ? ChatColor.RED + " | Frozen: " + frozenClaims : ""));
+        send(sender, ChatColor.YELLOW + "Daily Tax: " + ChatColor.WHITE + sym + COMMA_MONEY_FMT.format(dailyTax)
+                + ChatColor.YELLOW + " | Unpaid Debt: " + (unpaidDebt > 0 ? ChatColor.RED : ChatColor.GREEN)
+                + sym + COMMA_MONEY_FMT.format(unpaidDebt));
+    }
+
+    private void handleSetPaid(CommandSender sender, String target, String amountStr) {
+        UUID uuid = resolvePlayerUuid(target);
+        if (uuid == null) {
+            send(sender, ChatColor.RED + "[GDTaxRunner] Player '" + target + "' not found.");
+            return;
+        }
+        double amount;
+        try {
+            amount = Double.parseDouble(amountStr);
+            if (Double.isNaN(amount) || Double.isInfinite(amount) || amount < 0.0) {
+                throw new NumberFormatException();
+            }
+        } catch (NumberFormatException e) {
+            send(sender, ChatColor.RED + "[GDTaxRunner] Invalid amount: " + amountStr);
+            return;
+        }
+        OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);
+        String name = op.getName() != null ? op.getName() : target;
+        setCumulativeTaxPaid(uuid, name, amount);
+        send(sender, ChatColor.GREEN + "[GDTaxRunner] Set cumulative property taxes paid for "
+                + name + " to " + getCurrencySymbol() + COMMA_MONEY_FMT.format(round2(amount)) + ".");
     }
 
     private void showStatus(CommandSender sender) {
@@ -645,7 +1268,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         double taxRate = getConfig().getDouble("tax-rate", 0.1);
         int freezeDays = getConfig().getInt("freeze-after-days", 7);
         int deleteDays = getConfig().getInt("delete-after-frozen-days", 7);
-        String sym = getConfig().getString("currency-symbol", "⛃");
+        String sym = getCurrencySymbol();
         String lastDate = dataConfig.getString("last-run-date", "never");
         String lastTs = dataConfig.getString("last-run-timestamp", "never");
 
@@ -670,11 +1293,14 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             }
         }
 
-        send(sender, ChatColor.GOLD + "=== GDTaxRunner Status ===");
+        send(sender, ChatColor.GOLD + "=== GDTaxRunner Status (v" + getDescription().getVersion() + ") ===");
         send(sender, ChatColor.YELLOW + "Enabled: " + enabled + " | Economy: "
                 + (ensureEconomy() ? economy.getName() : "NOT HOOKED"));
         send(sender, ChatColor.YELLOW + "Rate source: " + (useGd ? "GriefDefender/LuckPerms (fallback " + taxRate + ")" : ("Fixed " + taxRate))
                 + " | Hour: " + taxHour + ":00 | Freeze: " + freezeDays + "d | Delete: +" + deleteDays + "d");
+        send(sender, ChatColor.YELLOW + "On-claim Jobs bonus: "
+                + (isJobsBonusEnabled() ? ("+" + getJobsMoneyBonusPercent() + "% cash, +" + getJobsExpBonusPercent() + "% XP (owner-only, paid-up=" + isJobsBonusRequirePaidUp() + ")") : "disabled"));
+        send(sender, ChatColor.YELLOW + "PlaceholderAPI: " + (papiExpansion != null ? "hooked (%gdtax_*%)" : "not hooked"));
         send(sender, ChatColor.YELLOW + "Last run date: " + lastDate + " (" + lastTs + ")");
         send(sender, ChatColor.YELLOW + "Next scheduled run: " + nextRun);
         send(sender, ChatColor.YELLOW + "Taxable claims: " + claims.size()
@@ -683,8 +1309,24 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (command.getName().equalsIgnoreCase("landtop")) {
+            if (args.length == 1) {
+                List<String> opts = Arrays.asList("blocks", "paid", "tax");
+                List<String> matches = new ArrayList<>();
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                for (String o : opts) {
+                    if (o.startsWith(prefix)) matches.add(o);
+                }
+                return matches;
+            }
+            return new ArrayList<>();
+        }
+
+        if (!sender.hasPermission("gdtaxrunner.admin")) {
+            return new ArrayList<>();
+        }
         if (args.length == 1) {
-            List<String> opts = Arrays.asList("dryrun", "run", "status", "reload");
+            List<String> opts = Arrays.asList("dryrun", "run", "status", "stats", "setpaid", "reload");
             List<String> matches = new ArrayList<>();
             for (String o : opts) {
                 if (o.startsWith(args[0].toLowerCase(Locale.ROOT))) {
@@ -693,7 +1335,9 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             }
             return matches;
         }
-        if (args.length == 2 && args[0].equalsIgnoreCase("dryrun")) {
+        if (args.length == 2 && (args[0].equalsIgnoreCase("dryrun")
+                || args[0].equalsIgnoreCase("stats")
+                || args[0].equalsIgnoreCase("setpaid"))) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
             Set<String> names = new HashSet<>();
             for (Claim c : getTaxableClaims()) {
@@ -719,6 +1363,15 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         sender.sendMessage(msg);
         if (sender instanceof Player) {
             getLogger().info(ChatColor.stripColor(msg));
+        }
+    }
+
+    private static int parsePositiveInt(String s, int fallback) {
+        try {
+            int v = Integer.parseInt(s);
+            return v > 0 ? v : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
         }
     }
 
@@ -787,6 +1440,30 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
         OwnerSummary(String name) {
             this.name = name;
+        }
+    }
+
+    private static final class LeaderboardEntry {
+        final UUID uuid;
+        final String name;
+        int blocks = 0;
+        int claimCount = 0;
+        double dailyTax = 0.0;
+        double totalPaid = 0.0;
+
+        LeaderboardEntry(UUID uuid, String name) {
+            this.uuid = uuid;
+            this.name = name;
+        }
+    }
+
+    private static final class CachedLeaderboard {
+        final List<LeaderboardEntry> entries;
+        final long expiresAtMs;
+
+        CachedLeaderboard(List<LeaderboardEntry> entries, long expiresAtMs) {
+            this.entries = entries;
+            this.expiresAtMs = expiresAtMs;
         }
     }
 }

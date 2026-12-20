@@ -40,3 +40,14 @@ exempt-players: []
 
 # Notify online players in chat when taxes are charged or past due, and warn on login if unpaid
 notify-online-players: true
+
+# On-claim Jobs work bonus (owner-only while standing inside their own active claim)
+on-claim-jobs-bonus:
+  enabled: true
+  money-bonus-percent: 10.0
+  exp-bonus-percent: 10.0
+  # Pause the bonus immediately if the claim has any unpaid tax debt (or is frozen)
+  require-paid-up: true
+
+# How long to cache /landtop leaderboard results (seconds)
+leaderboard-cache-seconds: 60

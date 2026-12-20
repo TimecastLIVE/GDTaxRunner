@@ -16,15 +16,18 @@ const libs = fs.readdirSync(libsDir)
   .map((f) => path.join(libsDir, f))
   .join(path.delimiter);
 
-const srcFile = path.join(__dirname, 'src', 'java', 'com', 'grandland', 'gdtaxrunner', 'GDTaxRunnerPlugin.java');
+const srcDir = path.join(__dirname, 'src', 'java', 'com', 'grandland', 'gdtaxrunner');
+const srcFiles = fs.readdirSync(srcDir)
+  .filter((f) => f.endsWith('.java'))
+  .map((f) => path.join(srcDir, f));
 
-console.log('Compiling GDTaxRunnerPlugin.java...');
+console.log('Compiling', srcFiles.map((f) => path.basename(f)).join(', '), '...');
 execFileSync('javac', [
   '--release', '17',
   '-encoding', 'UTF-8',
   '-cp', libs,
   '-d', buildDir,
-  srcFile,
+  ...srcFiles,
 ], { stdio: 'inherit' });
 
 // Copy resources

@@ -1,4 +1,4 @@
-# GDTaxRunner Documentation (v1.0.3)
+# GDTaxRunner Documentation (v1.1.0)
 
 `GDTaxRunner` is a lightweight Paper companion plugin for **GriefDefender + Vault/CMI + LuckPerms** that reliably runs daily property taxes, pulls payments directly from players' personal balances (including offline players and staff), and freezes/deletes claims that go unpaid.
 
@@ -28,6 +28,10 @@
 6. **Player Notifications:**
    - Online players receive a chat message when taxes are collected or when funds are insufficient.
    - Players joining the server with past-due or frozen claims receive a login warning 3 seconds after joining.
+7. **Property Ownership Incentives (v1.1.0+):**
+   - **Cumulative Property Taxes Paid:** Tracks each player's lifetime taxes paid (including both automatic midnight runs and manual `/gd claim tax pay` payments) in `data.yml` and exposes it via **PlaceholderAPI** (`%gdtax_total_paid%`, `%gdtax_total_paid_formatted%`, `%gdtax_blocks%`, `%gdtax_claims%`, `%gdtax_daily_tax%`, `%gdtax_daily_tax_formatted%`, `%gdtax_on_own_claim%`).
+   - **On-Claim Jobs Work Bonus:** Grants claim **owners** a configurable **+10% Jobs cash & +10% Jobs XP** bonus while working inside their own active, paid-up claim (pauses immediately if past due or frozen).
+   - **Landowners Leaderboard (`/landtop`):** Cached leaderboard showing top landowners by active claim blocks (`blocks`), cumulative lifetime taxes paid (`paid`), or current daily property tax (`tax`).
 
 ---
 
@@ -41,7 +45,16 @@ All admin commands require **`gdtaxrunner.admin`** (default: OP / console).
 | `/gdtax dryrun` | Simulates a tax cycle for **all** claim owners without touching any money or claims, including each player's **balance runway** (days/months/years left before running out of money at their current daily tax rate). |
 | `/gdtax dryrun <player>` | Simulates a tax cycle for a **single player** (supports tab-completion and player name or UUID) with their **balance runway** and a **claim-by-claim breakdown** (claim ID, world, `(x, z)` coordinates, block count, rate, tax amount, and status). |
 | `/gdtax run` | Immediately executes a real tax cycle (withdraws money, updates debt, freezes/deletes expired claims). |
+| `/gdtax stats <player>` | View a player's cumulative lifetime taxes paid, active claim count/blocks, daily tax, and unpaid debt. |
+| `/gdtax setpaid <player> <amount>` | Set a player's cumulative lifetime property taxes paid. |
 | `/gdtax reload` | Reloads `plugins/GDTaxRunner/config.yml` and `data.yml` without restarting the server. |
+
+### Player Leaderboard Command
+Requires **`gdtaxrunner.landtop`** (granted to `default` in LuckPerms).
+
+| Command | Description |
+| --- | --- |
+| `/landtop [blocks\|paid\|tax] [page]` | View top landowners by active claim blocks (`blocks`), lifetime property taxes paid (`paid`), or daily tax (`tax`), plus your own standing. |
 
 ### Useful Player Commands (GriefDefender)
 | Command | Description |
@@ -93,6 +106,17 @@ exempt-players: []
 
 # Notify online players in chat when taxes are charged or past due, and warn on login if unpaid
 notify-online-players: true
+
+# On-claim Jobs work bonus (owner-only while standing inside their own active claim)
+on-claim-jobs-bonus:
+  enabled: true
+  money-bonus-percent: 10.0
+  exp-bonus-percent: 10.0
+  # Pause the bonus immediately if the claim has any unpaid tax debt (or is frozen)
+  require-paid-up: true
+
+# How long to cache /landtop leaderboard results (seconds)
+leaderboard-cache-seconds: 60
 ```
 
 After editing `config.yml`, run `/gdtax reload` to apply changes immediately.
