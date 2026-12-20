@@ -84,6 +84,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             getCommand("landtop").setTabCompleter(this);
         }
         Bukkit.getPluginManager().registerEvents(this, this);
+        Bukkit.getPluginManager().registerEvents(new RankInfoDisplay(this), this);
 
         // Initialize last-run-date on first install so we don't unexpectedly charge mid-day on first boot
         if (!dataConfig.contains("last-run-date")) {
@@ -362,6 +363,10 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         }
         economy = rsp.getProvider();
         return economy != null;
+    }
+
+    public Economy getVaultEconomy() {
+        return ensureEconomy() ? economy : null;
     }
 
     private boolean ensureEconomy() {

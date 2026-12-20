@@ -1,4 +1,4 @@
-# GDTaxRunner Documentation (v1.1.1)
+# GDTaxRunner Documentation (v1.1.2)
 
 `GDTaxRunner` is a lightweight Paper companion plugin for **GriefDefender + Vault/CMI + LuckPerms** that reliably runs daily property taxes, pulls payments directly from players' personal balances (including offline players and staff), and freezes/deletes claims that go unpaid.
 
