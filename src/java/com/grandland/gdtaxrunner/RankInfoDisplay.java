@@ -43,7 +43,7 @@ public final class RankInfoDisplay implements Listener {
         this.plugin = plugin;
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
         String raw = event.getMessage().trim();
         if (!raw.startsWith("/")) {
