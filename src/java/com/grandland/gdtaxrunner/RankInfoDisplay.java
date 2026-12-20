@@ -81,15 +81,23 @@ public final class RankInfoDisplay implements Listener {
         }
         RankDef currentRank = ranksByLower.get(currentRankKey.toLowerCase(Locale.ROOT));
 
+        // Collect non-flag arguments (ignore CMI flags like -next, -s, etc.)
+        List<String> posArgs = new ArrayList<>();
+        for (int i = argStart; i < parts.length; i++) {
+            if (!parts[i].startsWith("-")) {
+                posArgs.add(parts[i]);
+            }
+        }
+
         // Parse optional args: /rankinfo, /rankinfo <rankName>, or /rankinfo <selfName> <rankName>
         RankDef inspectRank = null;
-        int argc = parts.length - argStart;
+        int argc = posArgs.size();
         if (argc == 0) {
             if (!currentRank.nextRanks.isEmpty()) {
                 inspectRank = ranksByLower.get(currentRank.nextRanks.get(0).toLowerCase(Locale.ROOT));
             }
         } else if (argc == 1) {
-            String a1 = parts[argStart];
+            String a1 = posArgs.get(0);
             RankDef byRank = ranksByLower.get(a1.toLowerCase(Locale.ROOT));
             if (byRank != null) {
                 inspectRank = byRank;
@@ -102,8 +110,8 @@ public final class RankInfoDisplay implements Listener {
                 return;
             }
         } else if (argc == 2) {
-            String a1 = parts[argStart];
-            String a2 = parts[argStart + 1];
+            String a1 = posArgs.get(0);
+            String a2 = posArgs.get(1);
             if (a1.equalsIgnoreCase(player.getName()) && ranksByLower.containsKey(a2.toLowerCase(Locale.ROOT))) {
                 inspectRank = ranksByLower.get(a2.toLowerCase(Locale.ROOT));
             } else {
