@@ -1,4 +1,4 @@
-# GDTaxRunner Documentation (v1.1.4)
+# GDTaxRunner Documentation (v1.1.5)
 
 `GDTaxRunner` is a lightweight Paper companion plugin for **GriefDefender + Vault/CMI + LuckPerms** that reliably runs daily property taxes, pulls payments directly from players' personal balances (including offline players and staff), and freezes/deletes claims that go unpaid.
 
@@ -32,6 +32,7 @@
    - **Cumulative Property Taxes Paid:** Tracks each player's lifetime taxes paid (including both automatic midnight runs and manual `/gd claim tax pay` payments) in `data.yml` and exposes it via **PlaceholderAPI** (`%gdtax_total_paid%`, `%gdtax_total_paid_formatted%`, `%gdtax_blocks%`, `%gdtax_claims%`, `%gdtax_daily_tax%`, `%gdtax_daily_tax_formatted%`, `%gdtax_on_own_claim%`).
    - **On-Claim Jobs Work Bonus:** Grants claim **owners** a configurable **+10% Jobs cash & +10% Jobs XP** bonus while working inside their own active, paid-up claim (pauses immediately if past due or frozen).
    - **Landowners Leaderboard (`/landtop`):** Cached leaderboard showing top landowners by active claim blocks (`blocks`), cumulative lifetime taxes paid (`paid`), or current daily property tax (`tax`).
+   - **Inline `/rankinfo` Tax-Goal ETA (`v1.1.5`):** Appends a live ETA (`(~Nd at ⛃X/day)`, or a Feather-claim prompt when daily tax is `0`) directly to CMI `/rankinfo` rank-up progress lines.
 
 ---
 
@@ -188,7 +189,7 @@ Source files in workspace (`e:\Minecraft Antigravity\GDTaxRunner\`):
 - `src/java/com/grandland/gdtaxrunner/GDTaxRunnerPlugin.java` — Main plugin source
 - `src/resources/plugin.yml` — Plugin manifest & command definitions
 - `src/resources/config.yml` — Default configuration template
-- `build.mjs` — Compiles Java 17 bytecode and packages `dist/GDTaxRunner-1.0.0.jar`
+- `build.mjs` — Compiles Java 17 bytecode and packages `dist/GDTaxRunner-1.1.5.jar`
 
 To rebuild after code changes:
 ```powershell
