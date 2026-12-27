@@ -167,8 +167,20 @@ public final class RankInfoDisplay implements Listener {
             double ratio = Math.min(1.0, taxPaid / targetRank.taxRequired);
             progressSum += ratio;
             ChatColor c = taxMet ? ChatColor.GREEN : ChatColor.RED;
+            String etaSuffix = "";
+            if (!taxMet) {
+                double remaining = Math.max(0.0, targetRank.taxRequired - taxPaid);
+                double dailyTax = plugin.getPlayerDailyTax(player.getUniqueId());
+                String sym = plugin.getCurrencySymbol();
+                if (dailyTax > 0.0001) {
+                    long days = Math.max(1L, (long) Math.ceil(remaining / dailyTax));
+                    etaSuffix = ChatColor.GRAY + " (~" + days + "d at " + sym + formatDaily(dailyTax) + "/day)";
+                } else {
+                    etaSuffix = ChatColor.GRAY + " (Claim land with a Feather to earn daily tax!)";
+                }
+            }
             player.sendMessage(ChatColor.GOLD + " Property Tax: " + c + formatWhole(taxPaid)
-                    + ChatColor.GOLD + "/" + ChatColor.YELLOW + formatWhole(targetRank.taxRequired));
+                    + ChatColor.GOLD + "/" + ChatColor.YELLOW + formatWhole(targetRank.taxRequired) + etaSuffix);
         }
 
         double overallPct = (reqCount > 0) ? (progressSum / reqCount) * 100.0 : 100.0;
@@ -275,6 +287,17 @@ public final class RankInfoDisplay implements Listener {
 
     private static String formatWhole(double v) {
         return String.valueOf((long) Math.floor(v + 1e-6));
+    }
+
+    private static String formatDaily(double v) {
+        String s = String.format(Locale.US, "%.2f", v);
+        if (s.endsWith(".00")) {
+            return s.substring(0, s.length() - 3);
+        }
+        if (s.endsWith("0")) {
+            return s.substring(0, s.length() - 1);
+        }
+        return s;
     }
 
     private static String color(String s) {
