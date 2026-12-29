@@ -805,6 +805,26 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                 send(sender, ChatColor.RED + "     * " + note);
             }
 
+            if (!dryRun) {
+                if (s.totalPaid > 0) {
+                    recordActivityReport(
+                        ownerUuid, s.name, "tax", "tax_paid", "Property Tax",
+                        s.claimCount + " claim(s), " + s.totalBlocks + " blocks",
+                        0, -s.totalPaid, s.totalPaid, s.totalPaid,
+                        "Balance: " + sym + fmt(startBal) + " -> " + sym + fmt(endBal)
+                    );
+                }
+                if (s.totalUnpaid > 0) {
+                    boolean anyFrozen = s.notes.stream().anyMatch(n -> n.startsWith("FROZEN"));
+                    recordActivityReport(
+                        ownerUuid, s.name, "tax", anyFrozen ? "tax_frozen" : "tax_unpaid", "Property Tax",
+                        "Owed " + sym + fmt(s.totalUnpaid) + " (" + s.claimCount + " claim(s))",
+                        0, 0.0, s.totalUnpaid, 0.0,
+                        String.join("; ", s.notes)
+                    );
+                }
+            }
+
             if (!dryRun && notifyOnline) {
                 Player online = Bukkit.getPlayer(ownerUuid);
                 if (online != null && online.isOnline()) {
@@ -824,6 +844,28 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
         send(sender, ChatColor.GREEN + "Summary: paid=" + paidClaims + " claims (" + sym + fmt(totalCollected)
                 + "), unpaid=" + unpaidClaims + ", newlyFrozen=" + frozenClaims + ", deleted=" + deletedClaims);
+    }
+
+    private boolean recordActivityReport(
+        UUID playerUuid, String playerName, String source, String action,
+        String actorName, String itemName, int quantity, double amountDelta,
+        double grossAmount, double taxAmount, String details
+    ) {
+        try {
+            org.bukkit.plugin.Plugin p = Bukkit.getPluginManager().getPlugin("GrandLandReports");
+            if (p == null || !p.isEnabled()) return false;
+            java.lang.reflect.Method m = p.getClass().getMethod(
+                "record",
+                UUID.class, String.class, String.class, String.class,
+                String.class, String.class, int.class, double.class,
+                double.class, double.class, String.class
+            );
+            Object res = m.invoke(null, playerUuid, playerName, source, action,
+                actorName, itemName, quantity, amountDelta, grossAmount, taxAmount, details);
+            return Boolean.TRUE.equals(res);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private long getDaysFrozen(UUID claimId, Instant pastDueDate, int freezeDays, Instant now) {
