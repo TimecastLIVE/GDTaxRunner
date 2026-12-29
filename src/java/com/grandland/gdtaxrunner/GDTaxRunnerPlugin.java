@@ -67,6 +67,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
     private File dataFile;
     private YamlConfiguration dataConfig;
     private GDTaxPlaceholderExpansion papiExpansion;
+    private GDTaxJobsEarningsLogger jobsEarningsLogger;
 
     private final Map<String, CachedLeaderboard> leaderboardCache = new HashMap<>();
 
@@ -118,7 +119,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             }
         }
 
-        // Optional Jobs on-claim bonus hook
+        // Optional Jobs on-claim bonus hook + live earnings delta logger
         if (Bukkit.getPluginManager().isPluginEnabled("Jobs")) {
             try {
                 Bukkit.getPluginManager().registerEvents(new GDTaxJobsBonusListener(this), this);
@@ -127,6 +128,14 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                         + "%, requirePaidUp=" + isJobsBonusRequirePaidUp() + ").");
             } catch (Throwable t) {
                 getLogger().warning("Failed to hook Jobs for on-claim bonus: " + t.getMessage());
+            }
+            try {
+                jobsEarningsLogger = new GDTaxJobsEarningsLogger(this);
+                Bukkit.getPluginManager().registerEvents(jobsEarningsLogger, this);
+                Bukkit.getScheduler().runTaskTimer(this, () -> jobsEarningsLogger.flushAllOnline(), 20L * 30, 20L * 30);
+                getLogger().info("Started Jobs earnings delta logger -> plugins/GDTaxRunner/jobs-earnings.jsonl (every 30s + on quit).");
+            } catch (Throwable t) {
+                getLogger().warning("Failed to start Jobs earnings delta logger: " + t.getMessage());
             }
         }
 
@@ -141,6 +150,13 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
     @Override
     public void onDisable() {
+        if (jobsEarningsLogger != null) {
+            try {
+                jobsEarningsLogger.flushAllOnline();
+            } catch (Throwable ignored) {
+            }
+            jobsEarningsLogger = null;
+        }
         if (papiExpansion != null) {
             try {
                 papiExpansion.unregister();
