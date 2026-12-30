@@ -68,6 +68,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
     private YamlConfiguration dataConfig;
     private GDTaxPlaceholderExpansion papiExpansion;
     private GDTaxJobsEarningsLogger jobsEarningsLogger;
+    private ProgressiveClaimCostListener progressiveClaimCostListener;
 
     private final Map<String, CachedLeaderboard> leaderboardCache = new HashMap<>();
 
@@ -86,6 +87,14 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         }
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getPluginManager().registerEvents(new RankInfoDisplay(this), this);
+
+        // Hook GriefDefender events for exponential progressive land-purchase pricing
+        try {
+            progressiveClaimCostListener = new ProgressiveClaimCostListener(this);
+            progressiveClaimCostListener.register();
+        } catch (Throwable t) {
+            getLogger().warning("Failed to register ProgressiveClaimCostListener: " + t.getMessage());
+        }
 
         // Initialize last-run-date on first install so we don't unexpectedly charge mid-day on first boot
         if (!dataConfig.contains("last-run-date")) {
@@ -164,6 +173,20 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             }
             papiExpansion = null;
         }
+        if (progressiveClaimCostListener != null) {
+            try {
+                progressiveClaimCostListener.unregister();
+            } catch (Throwable ignored) {
+            }
+            progressiveClaimCostListener = null;
+        }
+    }
+
+    public Economy getEconomyOrSetup() {
+        if (economy == null) {
+            setupEconomy();
+        }
+        return economy;
     }
 
     // ---- Config accessors ----

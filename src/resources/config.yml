@@ -51,3 +51,15 @@ on-claim-jobs-bonus:
 
 # How long to cache /landtop leaderboard results (seconds)
 leaderboard-cache-seconds: 60
+
+# Exponential progressive land-purchase pricing (applied on top of GriefDefender's flat base cost)
+# Exact integral pricing: price(B) = base-price-per-block * 2^(B / doubling-blocks)
+# 100% path-independent (buying 10k in one claim costs the same as twenty 500-block claims).
+progressive-claim-cost:
+  enabled: true
+  base-price-per-block: 0.75
+  doubling-blocks: 10000
+  # Refund policy on abandon/shrink:
+  #   "scaled" = player's abandon-return-ratio (100% Peasant, 90% Citizen+) * scaled curve value
+  #   "flat"   = GriefDefender's flat base refund only (progressive surcharge is a permanent sink)
+  refund-mode: "scaled"
