@@ -619,6 +619,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
         // Track simulated balances during dryRun so multi-claim owners show accurate remaining funds
         Map<UUID, Double> simBalances = new HashMap<>();
+        Map<UUID, Double> simSavings = new HashMap<>();
         Map<UUID, OwnerSummary> summaries = new LinkedHashMap<>();
 
         int paidClaims = 0;
@@ -683,6 +684,28 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             String claimLoc = claim.getWorldName() + " (" + claim.getLesserBoundaryCorner().getX()
                     + "," + claim.getLesserBoundaryCorner().getZ() + ")";
 
+            boolean usedOverdraft = false;
+            if (currentBal < totalDue) {
+                double savingsAvail = dryRun
+                        ? simSavings.computeIfAbsent(ownerUuid, this::queryBankSavings)
+                        : queryBankSavings(ownerUuid);
+                if (round2(currentBal + savingsAvail) >= totalDue) {
+                    double shortfall = round2(totalDue - currentBal);
+                    if (dryRun) {
+                        simSavings.put(ownerUuid, round2(Math.max(0.0, savingsAvail - shortfall)));
+                        simBalances.put(ownerUuid, round2(currentBal + shortfall));
+                        currentBal = round2(currentBal + shortfall);
+                        usedOverdraft = true;
+                    } else {
+                        double pulled = pullBankOverdraft(ownerUuid, shortfall, claimLoc);
+                        if (pulled > 0.0) {
+                            currentBal = round2(economy.getBalance(offlinePlayer));
+                            usedOverdraft = true;
+                        }
+                    }
+                }
+            }
+
             if (currentBal >= totalDue) {
                 if (dryRun) {
                     simBalances.put(ownerUuid, round2(currentBal - totalDue));
@@ -693,7 +716,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                         summary.claimDetails.add(ChatColor.GRAY + "   - [" + shortId(claim.getUniqueId()) + "] "
                                 + claimLoc + " | " + blocks + " blk @ " + taxRate + " | " + sym + fmt(totalDue)
                                 + (existingDebt > 0 ? " (incl. " + sym + fmt(existingDebt) + " debt)" : "")
-                                + ChatColor.GREEN + " [OK]");
+                                + ChatColor.GREEN + (usedOverdraft ? " [OK via Savings Overdraft]" : " [OK]"));
                     }
                 } else {
                     EconomyResponse resp = economy.withdrawPlayer(offlinePlayer, totalDue);
@@ -718,6 +741,9 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
                         summary.totalPaid = round2(summary.totalPaid + totalDue);
                         paidClaims++;
                         totalCollected = round2(totalCollected + totalDue);
+                        if (usedOverdraft) {
+                            summary.notes.add("paid via Savings overdraft");
+                        }
                     } else {
                         getLogger().warning("Withdraw failed for " + resolvedName + " claim " + claim.getUniqueId()
                                 + ": " + resp.errorMessage);
@@ -821,20 +847,24 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
             double endBal = dryRun
                     ? simBalances.getOrDefault(ownerUuid, startBal)
                     : round2(economy.getBalance(Bukkit.getOfflinePlayer(ownerUuid)));
+            double savBal = dryRun
+                    ? simSavings.getOrDefault(ownerUuid, queryBankSavings(ownerUuid))
+                    : queryBankSavings(ownerUuid);
 
             String rateStr = formatRates(s.ratesSeen);
             String runwayStr = formatRunway(
-                    dryRun ? startBal : endBal,
+                    round2((dryRun ? startBal : endBal) + savBal),
                     s.dailyTax,
                     dryRun ? s.existingDebt : s.totalUnpaid);
             String line = String.format(Locale.US,
-                    "%s: %d claim(s), %d blocks @ %s | %s %s%s | unpaid %s%s | bal %s%s -> %s%s | %s",
+                    "%s: %d claim(s), %d blocks @ %s | %s %s%s | unpaid %s%s | bal %s%s -> %s%s%s | %s",
                     s.name, s.claimCount, s.totalBlocks, rateStr,
                     dryRun ? "would pay" : "paid",
                     sym, fmt(s.totalPaid),
                     sym, fmt(s.totalUnpaid),
                     sym, fmt(startBal),
                     sym, fmt(endBal),
+                    savBal > 0.0 ? (" (+sav " + sym + fmt(savBal) + ")") : "",
                     runwayStr);
             send(sender, ChatColor.YELLOW + " - " + line);
             for (String detail : s.claimDetails) {
@@ -883,6 +913,31 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
 
         send(sender, ChatColor.GREEN + "Summary: paid=" + paidClaims + " claims (" + sym + fmt(totalCollected)
                 + "), unpaid=" + unpaidClaims + ", newlyFrozen=" + frozenClaims + ", deleted=" + deletedClaims);
+    }
+
+    private double queryBankSavings(UUID ownerUuid) {
+        try {
+            org.bukkit.plugin.Plugin p = Bukkit.getPluginManager().getPlugin("GrandLandBank");
+            if (p == null || !p.isEnabled()) return 0.0;
+            java.lang.reflect.Method m = p.getClass().getMethod("getSavingsBalance", UUID.class);
+            Object res = m.invoke(p, ownerUuid);
+            return res instanceof Number n ? Math.max(0.0, round2(n.doubleValue())) : 0.0;
+        } catch (Throwable ignored) {
+            return 0.0;
+        }
+    }
+
+    private double pullBankOverdraft(UUID ownerUuid, double shortfall, String reason) {
+        if (shortfall <= 0.0) return 0.0;
+        try {
+            org.bukkit.plugin.Plugin p = Bukkit.getPluginManager().getPlugin("GrandLandBank");
+            if (p == null || !p.isEnabled()) return 0.0;
+            java.lang.reflect.Method m = p.getClass().getMethod("withdrawForOverdraft", UUID.class, double.class, String.class);
+            Object res = m.invoke(p, ownerUuid, shortfall, reason);
+            return res instanceof Number n ? Math.max(0.0, round2(n.doubleValue())) : 0.0;
+        } catch (Throwable ignored) {
+            return 0.0;
+        }
     }
 
     private boolean recordActivityReport(
