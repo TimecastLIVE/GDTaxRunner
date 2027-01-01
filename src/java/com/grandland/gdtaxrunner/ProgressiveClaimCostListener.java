@@ -316,17 +316,21 @@ public final class ProgressiveClaimCostListener {
                 if (shrunkBlocks <= 0) return;
 
                 int afterTotal = Math.max(0, oldTotalBlocks - shrunkBlocks);
+                double curveValue = calculateCurveCost(afterTotal, oldTotalBlocks);
                 double baseRefund = round2(ratio * getBasePrice() * shrunkBlocks);
-                double totalRefund = round2(ratio * calculateCurveCost(afterTotal, oldTotalBlocks));
+                double totalRefund = round2(ratio * curveValue);
+                double abandonFee = round2(Math.max(0.0, curveValue - totalRefund));
+                if (abandonFee >= 0.01) {
+                    plugin.recordActivityReport(ownerUuid, offline.getName() != null ? offline.getName() : "Player",
+                            "land", "abandon_fee", "Land Registry", "Shrink Land Fee", shrunkBlocks,
+                            -abandonFee, abandonFee, abandonFee,
+                            "Shrink -" + shrunkBlocks + " blk (" + Math.round((1.0 - ratio) * 100.0) + "% fee)");
+                }
                 double extraRefund = round2(Math.max(0.0, totalRefund - baseRefund));
                 if (extraRefund < 0.01) return;
 
                 EconomyResponse resp = econ.depositPlayer(offline, extraRefund);
                 if (resp.transactionSuccess()) {
-                    plugin.recordActivityReport(ownerUuid, offline.getName() != null ? offline.getName() : "Player",
-                            "land", "refund", "Land Registry", "Shrink Refund", shrunkBlocks,
-                            totalRefund, totalRefund, 0.0,
-                            "Shrink -" + shrunkBlocks + " blk (" + Math.round(ratio * 100.0) + "% refund)");
                     Player online = Bukkit.getPlayer(ownerUuid);
                     if (online != null) {
                         online.sendMessage(ChatColor.GRAY + "[Land] " + ChatColor.WHITE + "Scaled shrink refund bonus: "
@@ -387,22 +391,26 @@ public final class ProgressiveClaimCostListener {
                 runningTotal.put(pa.ownerUuid, after);
 
                 double ratio = resolveAbandonReturnRatio(core, pa.ownerUuid, pa.type);
+                double curveValue = calculateCurveCost(after, before);
                 double baseRefund = round2(ratio * getBasePrice() * pa.claimBlocks);
-                double totalRefund = round2(ratio * calculateCurveCost(after, before));
+                double totalRefund = round2(ratio * curveValue);
+                double abandonFee = round2(Math.max(0.0, curveValue - totalRefund));
+                OfflinePlayer offline = Bukkit.getOfflinePlayer(pa.ownerUuid);
+                if (abandonFee >= 0.01) {
+                    plugin.recordActivityReport(pa.ownerUuid, offline.getName() != null ? offline.getName() : "Player",
+                            "land", "abandon_fee", "Land Registry", "Abandon Land Fee", pa.claimBlocks,
+                            -abandonFee, abandonFee, abandonFee,
+                            "Abandon -" + pa.claimBlocks + " blk (" + Math.round((1.0 - ratio) * 100.0) + "% fee)");
+                }
                 double extraRefund = round2(Math.max(0.0, totalRefund - baseRefund));
                 if (extraRefund < 0.01) continue;
 
-                OfflinePlayer offline = Bukkit.getOfflinePlayer(pa.ownerUuid);
                 EconomyResponse resp = econ.depositPlayer(offline, extraRefund);
                 if (resp.transactionSuccess()) {
                     plugin.getLogger().info("[ProgressiveClaimCost] Refunded scaled abandon bonus "
                             + sym + MONEY_FMT.format(extraRefund) + " to " + pa.ownerUuid
                             + " for claim " + pa.claimId + " (" + before + " -> " + after
                             + " blocks, ratio=" + ratio + ").");
-                    plugin.recordActivityReport(pa.ownerUuid, offline.getName() != null ? offline.getName() : "Player",
-                            "land", "refund", "Land Registry", "Abandon Refund", pa.claimBlocks,
-                            totalRefund, totalRefund, 0.0,
-                            "Abandon -" + pa.claimBlocks + " blk (" + Math.round(ratio * 100.0) + "% refund)");
                     Player online = Bukkit.getPlayer(pa.ownerUuid);
                     if (online != null) {
                         online.sendMessage(ChatColor.GRAY + "[Land] " + ChatColor.WHITE + "Scaled abandon refund bonus: "
