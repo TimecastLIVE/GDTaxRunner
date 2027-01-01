@@ -205,6 +205,10 @@ public final class ProgressiveClaimCostListener {
                         + " surcharge " + sym + MONEY_FMT.format(surcharge)
                         + " for new claim " + claimId + " (" + oldBlocks + " -> " + newBlocks
                         + " blocks, total " + sym + MONEY_FMT.format(totalCost) + ").");
+                plugin.recordActivityReport(ownerUuid, offline.getName() != null ? offline.getName() : "Player",
+                        "land", "purchase", "Land Registry", "Claim Land", deltaBlocks,
+                        -totalCost, totalCost, totalCost,
+                        "New claim " + deltaBlocks + " blk (" + oldBlocks + " -> " + newBlocks + ")");
                 Player online = Bukkit.getPlayer(ownerUuid);
                 if (online != null) {
                     online.sendMessage(ChatColor.GRAY + "[Land] " + ChatColor.WHITE + "Claimed "
@@ -285,6 +289,10 @@ public final class ProgressiveClaimCostListener {
                             + " resize surcharge " + sym + MONEY_FMT.format(actualSurcharge)
                             + " on claim " + claimId + " (" + oldTotalBlocks + " -> "
                             + (oldTotalBlocks + actualDelta) + " blocks).");
+                    plugin.recordActivityReport(ownerUuid, offline.getName() != null ? offline.getName() : "Player",
+                            "land", "purchase", "Land Registry", "Expand Claim", actualDelta,
+                            -actualTotal, actualTotal, actualTotal,
+                            "Resize +" + actualDelta + " blk (" + oldTotalBlocks + " -> " + (oldTotalBlocks + actualDelta) + ")");
                     Player online = Bukkit.getPlayer(ownerUuid);
                     if (online != null) {
                         online.sendMessage(ChatColor.GRAY + "[Land] " + ChatColor.WHITE + "Expanded by "
@@ -315,6 +323,10 @@ public final class ProgressiveClaimCostListener {
 
                 EconomyResponse resp = econ.depositPlayer(offline, extraRefund);
                 if (resp.transactionSuccess()) {
+                    plugin.recordActivityReport(ownerUuid, offline.getName() != null ? offline.getName() : "Player",
+                            "land", "refund", "Land Registry", "Shrink Refund", shrunkBlocks,
+                            totalRefund, totalRefund, 0.0,
+                            "Shrink -" + shrunkBlocks + " blk (" + Math.round(ratio * 100.0) + "% refund)");
                     Player online = Bukkit.getPlayer(ownerUuid);
                     if (online != null) {
                         online.sendMessage(ChatColor.GRAY + "[Land] " + ChatColor.WHITE + "Scaled shrink refund bonus: "
@@ -387,6 +399,10 @@ public final class ProgressiveClaimCostListener {
                             + sym + MONEY_FMT.format(extraRefund) + " to " + pa.ownerUuid
                             + " for claim " + pa.claimId + " (" + before + " -> " + after
                             + " blocks, ratio=" + ratio + ").");
+                    plugin.recordActivityReport(pa.ownerUuid, offline.getName() != null ? offline.getName() : "Player",
+                            "land", "refund", "Land Registry", "Abandon Refund", pa.claimBlocks,
+                            totalRefund, totalRefund, 0.0,
+                            "Abandon -" + pa.claimBlocks + " blk (" + Math.round(ratio * 100.0) + "% refund)");
                     Player online = Bukkit.getPlayer(pa.ownerUuid);
                     if (online != null) {
                         online.sendMessage(ChatColor.GRAY + "[Land] " + ChatColor.WHITE + "Scaled abandon refund bonus: "

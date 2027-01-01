@@ -940,7 +940,7 @@ public final class GDTaxRunnerPlugin extends JavaPlugin implements CommandExecut
         }
     }
 
-    private boolean recordActivityReport(
+    boolean recordActivityReport(
         UUID playerUuid, String playerName, String source, String action,
         String actorName, String itemName, int quantity, double amountDelta,
         double grossAmount, double taxAmount, String details
